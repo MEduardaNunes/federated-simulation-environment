@@ -78,8 +78,8 @@ class SimulationEnvironmentRewardTests(unittest.TestCase):
         self.env.round = 50
         high_cost_reward = self.env._reward_communication(high_cost_selection)
 
-        self.assertAlmostEqual(low_cost_reward, -0.25)
-        self.assertAlmostEqual(high_cost_reward, -0.75)
+        self.assertAlmostEqual(low_cost_reward, 0.75)
+        self.assertAlmostEqual(high_cost_reward, 0.25)
         self.assertAlmostEqual(
             self.env._reward_communication(low_cost_selection), low_cost_reward
         )
@@ -117,6 +117,52 @@ class SimulationEnvironmentRewardTests(unittest.TestCase):
         )
 
         self.assertEqual(reward, 0.0)
+
+    def test_reward_components_are_exposed_separately(self):
+        selected = np.array([True, False, False])
+        self.env.participation_count[:] = [1, 0, 0]
+        reward = self.env.compute_reward(
+            current_accuracy=0.8,
+            selected_clients=selected,
+            w1=10.0,
+            w2=0.5,
+            w3=1.0,
+        )
+
+        components = self.env.last_reward_components
+        self.assertIn("accuracy_weighted", components)
+        self.assertIn("communication_weighted", components)
+        self.assertIn("fairness_weighted", components)
+        self.assertAlmostEqual(
+            reward,
+            components["accuracy_weighted"]
+            + components["communication_weighted"]
+            + components["fairness_weighted"],
+        )
+
+    def test_accuracy_penalty_is_not_asymmetric(self):
+        selected = np.array([True, False, False])
+        self.env.round = 1
+
+        self.env.last_accuracy = 0.2
+        negative_reward = self.env.compute_reward(
+            current_accuracy=0.1,
+            selected_clients=selected,
+            w1=10.0,
+            w2=0.0,
+            w3=0.0,
+        )
+        self.env.last_accuracy = 0.1
+        positive_reward = self.env.compute_reward(
+            current_accuracy=0.2,
+            selected_clients=selected,
+            w1=10.0,
+            w2=0.0,
+            w3=0.0,
+        )
+
+        self.assertAlmostEqual(negative_reward, -1.0)
+        self.assertAlmostEqual(positive_reward, 1.0)
 
 
 class SimulationDQNTests(unittest.TestCase):

@@ -61,6 +61,7 @@ class SimulationEnvironment(gym.Env):
             np.max(client_communication_costs)
         )
         self.last_fairness = 0.0
+        self.last_reward_components: dict[str, float] = {}
 
         # Componentes do ambiente
         self.availability_simulator = AvailabilitySimulator(
@@ -126,6 +127,7 @@ class SimulationEnvironment(gym.Env):
         self.communication_cost_received = 0.0
         self.participation_count.fill(0)
         self.last_fairness = 0.0
+        self.last_reward_components = {}
 
         eligible_clients = self.availability_simulator.reset(seed=seed)
         obs = self.state_builder.reset()
@@ -207,7 +209,17 @@ class SimulationEnvironment(gym.Env):
             "best_global_accuracy": self.best_global_accuracy,
             "jain_fairness_index": self._compute_jain_fairness(),
             "eligible_clients_mask": next_eligible_clients,
-            "number_clients_selected": num_clients_selected.item()
+            "number_clients_selected": num_clients_selected.item(),
+            "reward_accuracy_delta": self.last_reward_components["accuracy_delta"],
+            "reward_accuracy_weighted": self.last_reward_components["accuracy_weighted"],
+            "reward_communication": self.last_reward_components["communication"],
+            "reward_communication_weighted": self.last_reward_components[
+                "communication_weighted"
+            ],
+            "reward_fairness_delta": self.last_reward_components["fairness_delta"],
+            "reward_fairness_weighted": self.last_reward_components[
+                "fairness_weighted"
+            ],
         }
 
         return next_obs, reward, done, truncated, info
@@ -314,7 +326,8 @@ class SimulationEnvironment(gym.Env):
         normalized_cost = (
             client_costs - self.min_client_communication_cost
         ) / cost_range
-        return -float(np.mean(normalized_cost))
+        communication_benefit = 1.0 - float(np.mean(normalized_cost))
+        return float(np.clip(communication_benefit, 0.0, 1.0))
 
     def _compute_jain_fairness(self) -> float:
         """
@@ -346,7 +359,7 @@ class SimulationEnvironment(gym.Env):
         w1: float = 1.0,
         w2: float = 1.0,
         w3: float = 1.0,
-        beta: float = 3.0
+        beta: float = 1.0
     ) -> float:
         """
         Computa a recompensa da rodada, baseado na acurácia, bytes de comunicação
@@ -372,7 +385,21 @@ class SimulationEnvironment(gym.Env):
         reward_fair = current_fairness - self.last_fairness
         self.last_fairness = current_fairness
 
-        return w1 * reward_acc + w2 * reward_comm + w3 * reward_fair
+        components = {
+            "accuracy_delta": float(reward_acc),
+            "communication": float(reward_comm),
+            "fairness_delta": float(reward_fair),
+            "accuracy_weighted": float(w1 * reward_acc),
+            "communication_weighted": float(w2 * reward_comm),
+            "fairness_weighted": float(w3 * reward_fair),
+        }
+        components["total"] = float(
+            components["accuracy_weighted"]
+            + components["communication_weighted"]
+            + components["fairness_weighted"]
+        )
+        self.last_reward_components = components
+        return components["total"]
 
 class AvailabilitySimulator:
     """ MDP de disponibilidade dos clientes em cada rodada. """

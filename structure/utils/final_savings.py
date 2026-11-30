@@ -86,6 +86,15 @@ def aggregate_reward_metrics_and_plots(input_dir, output_dir, dpi=300):
     input_dir, csv_paths = _find_seed_metrics(input_dir)
     output_dir = Path(output_dir)
     frames = []
+    component_columns = [
+        "reward_accuracy_delta",
+        "reward_accuracy_weighted",
+        "reward_communication",
+        "reward_communication_weighted",
+        "reward_fairness_delta",
+        "reward_fairness_weighted",
+    ]
+    available_component_columns: set[str] = set()
 
     for csv_path in csv_paths:
         frame = pd.read_csv(csv_path)
@@ -112,6 +121,15 @@ def aggregate_reward_metrics_and_plots(input_dir, output_dir, dpi=300):
         if frame["round"].duplicated().any():
             raise ValueError(f"{csv_path} contém rodadas duplicadas")
         frame["round"] = frame["round"].astype(int)
+        present_components = [
+            column
+            for column in component_columns
+            if column in frame.columns
+        ]
+        available_component_columns.update(present_components)
+        frame[present_components] = frame[present_components].apply(
+            pd.to_numeric, errors="raise"
+        )
         frames.append(frame)
 
     expected_rounds = set(frames[0]["round"])
@@ -130,6 +148,29 @@ def aggregate_reward_metrics_and_plots(input_dir, output_dir, dpi=300):
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     aggregated.to_csv(output_dir / "aggregated_rewards.csv", index=False)
+
+    component_columns = sorted(
+        available_component_columns
+    )
+    if component_columns:
+        component_frames = []
+        for frame in frames:
+            missing_components = set(component_columns).difference(frame.columns)
+            if missing_components:
+                continue
+            component_frames.append(frame)
+        if component_frames:
+            component_aggregated = (
+                pd.concat(component_frames, ignore_index=True)
+                .groupby("round", as_index=False)
+                .agg({column: "mean" for column in component_columns})
+                .sort_values("round")
+                .reset_index(drop=True)
+            )
+            component_aggregated.to_csv(
+                output_dir / "aggregated_reward_components.csv",
+                index=False,
+            )
 
     sns.set_theme(style="whitegrid", palette="colorblind")
     color = sns.color_palette("colorblind")[4]

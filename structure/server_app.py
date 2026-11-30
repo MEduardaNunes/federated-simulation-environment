@@ -88,6 +88,12 @@ def main(grid: Grid, context: Context) -> None:
                     "communication_cost_sent_seconds",
                     "communication_cost_received_seconds",
                     "reward",
+                    "reward_accuracy_delta",
+                    "reward_accuracy_weighted",
+                    "reward_communication",
+                    "reward_communication_weighted",
+                    "reward_fairness_delta",
+                    "reward_fairness_weighted",
                 ]
             )
         run_training_for_seed(grid, context, seed, seed_output_dir)
@@ -303,7 +309,7 @@ def run_training_for_seed(
         checkpoint_path = (
             Path("results")
             / "dqn_checkpoints"
-            / "reward-v2"
+            / "reward-v3"
             / f"seed-{seed}.pt"
         )
         if checkpoint_path.exists():
@@ -451,6 +457,12 @@ def global_evaluate(
                     communication_cost_sent,
                     communication_cost_received,
                     reward,
+                    info["reward_accuracy_delta"],
+                    info["reward_accuracy_weighted"],
+                    info["reward_communication"],
+                    info["reward_communication_weighted"],
+                    info["reward_fairness_delta"],
+                    info["reward_fairness_weighted"],
                 ]
             )
         if reward_history is not None:
