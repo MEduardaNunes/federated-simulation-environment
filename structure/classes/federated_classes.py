@@ -326,7 +326,7 @@ class SimulationEnvironment(gym.Env):
             / (self.max_communication_cost - self.min_communication_cost)
         )
 
-        return normalized_comm_reward
+        return -normalized_comm_reward
 
     def _compute_jain_fairness(self) -> float:
         """
