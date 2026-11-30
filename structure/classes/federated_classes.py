@@ -20,7 +20,6 @@ class SimulationEnvironment(gym.Env):
         p_on_on: float = 0.8,
         p_off_on: float = 0.2,
         seed: int = 42,
-        rounds_warm_up: int = 20
     ):
         """
         Inicializa o ambiente federado, os estados do MDP e as métricas.
@@ -35,7 +34,6 @@ class SimulationEnvironment(gym.Env):
             - p_on_on: probabilidade de um cliente disponível continuar disponível
             - p_off_on: probabilidade de um cliente indisponível ficar disponível
             - seed: semente para os componentes aleatórios
-            - rounds_warm_up: rodadas iniciais sem normalizar a recompensa de comunicação
         """
         # Atributos do ambiente de simulação
         self.num_clients = num_clients
@@ -53,11 +51,16 @@ class SimulationEnvironment(gym.Env):
         self.communication_cost_sent = 0.0
         self.communication_cost_received = 0.0
         self.participation_count = np.zeros(num_clients, dtype=int)
-        self.min_communication_cost = math.inf
-        self.max_communication_cost = -math.inf
-        self.min_communication_cost_round: int | None = None
-        self.max_communication_cost_round: int | None = None
-        self.rounds_warm_up = rounds_warm_up
+        client_communication_costs = np.asarray(
+            costs_communication, dtype=np.float64
+        )
+        self.min_client_communication_cost = float(
+            np.min(client_communication_costs)
+        )
+        self.max_client_communication_cost = float(
+            np.max(client_communication_costs)
+        )
+        self.last_fairness = 0.0
 
         # Componentes do ambiente
         self.availability_simulator = AvailabilitySimulator(
@@ -121,11 +124,8 @@ class SimulationEnvironment(gym.Env):
         self.total_communication_cost = 0.0
         self.communication_cost_sent = 0.0
         self.communication_cost_received = 0.0
-        self.min_communication_cost = math.inf
-        self.max_communication_cost = -math.inf
-        self.min_communication_cost_round = None
-        self.max_communication_cost_round = None
         self.participation_count.fill(0)
+        self.last_fairness = 0.0
 
         eligible_clients = self.availability_simulator.reset(seed=seed)
         obs = self.state_builder.reset()
@@ -302,31 +302,19 @@ class SimulationEnvironment(gym.Env):
             return 0.0
 
         observation_matrix = self.state_builder.get_observation_matrix()
-        communication_cost = float(
-            np.sum(observation_matrix[selected_clients, 4], dtype=np.float64)
+        client_costs = observation_matrix[selected_clients, 4].astype(
+            np.float64, copy=False
         )
-        current_round = self.round + 1
-
-        if communication_cost < self.min_communication_cost:
-            self.min_communication_cost = communication_cost
-            self.min_communication_cost_round = current_round
-
-        if communication_cost > self.max_communication_cost:
-            self.max_communication_cost = communication_cost
-            self.max_communication_cost_round = current_round
-
-        if (
-            self.round < self.rounds_warm_up
-            or self.max_communication_cost == self.min_communication_cost
-        ):
-            return 0.5
-
-        normalized_comm_reward = (
-            (communication_cost - self.min_communication_cost)
-            / (self.max_communication_cost - self.min_communication_cost)
+        cost_range = (
+            self.max_client_communication_cost - self.min_client_communication_cost
         )
+        if np.isclose(cost_range, 0.0):
+            return 0.0
 
-        return -normalized_comm_reward
+        normalized_cost = (
+            client_costs - self.min_client_communication_cost
+        ) / cost_range
+        return -float(np.mean(normalized_cost))
 
     def _compute_jain_fairness(self) -> float:
         """
@@ -342,7 +330,7 @@ class SimulationEnvironment(gym.Env):
         total_participation = float(np.sum(participation))
 
         if total_participation <= 0.0:
-            return 1.0
+            return 0.0
 
         sum_participation_squared = float(np.sum(participation ** 2))
         if np.isclose(sum_participation_squared, 0.0):
@@ -380,7 +368,9 @@ class SimulationEnvironment(gym.Env):
             reward_acc = reward_acc * beta
 
         reward_comm = self._reward_communication(selected_clients)
-        reward_fair = self._compute_jain_fairness()
+        current_fairness = self._compute_jain_fairness()
+        reward_fair = current_fairness - self.last_fairness
+        self.last_fairness = current_fairness
 
         return w1 * reward_acc + w2 * reward_comm + w3 * reward_fair
 

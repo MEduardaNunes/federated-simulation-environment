@@ -30,7 +30,7 @@ class Batch(NamedTuple):
 
 class Transition(NamedTuple):
     obs: np.ndarray
-    action: int
+    action: np.ndarray
     reward: float
     next_obs: np.ndarray
     done: bool
@@ -41,6 +41,7 @@ class ReplayBuffer:
         self,
         capacity: int,
         obs_size: int,
+        action_size: int,
         rng: np.random.Generator | None = None,
     ) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, (int, np.integer)):
@@ -51,9 +52,16 @@ class ReplayBuffer:
             raise TypeError("obs_size deve ser um inteiro.")
         if obs_size <= 0:
             raise ValueError("obs_size deve ser maior que zero.")
+        if isinstance(action_size, bool) or not isinstance(
+            action_size, (int, np.integer)
+        ):
+            raise TypeError("action_size deve ser um inteiro.")
+        if action_size <= 0:
+            raise ValueError("action_size deve ser maior que zero.")
 
         self.capacity = int(capacity)
         self.obs_size = int(obs_size)
+        self.action_size = int(action_size)
         self.rng = rng if rng is not None else np.random.default_rng()
         self.buffer: list[Transition] = []
         self._next_idx = 0
@@ -61,7 +69,7 @@ class ReplayBuffer:
     def add(
         self,
         obs: np.ndarray,
-        action: int,
+        action: int | list[int] | np.ndarray,
         reward: float,
         next_obs: np.ndarray,
         done: bool,
@@ -71,8 +79,37 @@ class ReplayBuffer:
         if obs.shape != (self.obs_size,) or next_obs.shape != (self.obs_size,):
             raise ValueError("Dimensão dos vetores de estado diferente do esperado.")
 
+        if isinstance(action, (int, np.integer)) and not isinstance(
+            action, (bool, np.bool_)
+        ):
+            if not 0 <= action < self.action_size:
+                raise ValueError("Ação fora do espaço de ações.")
+            action_mask = np.zeros(self.action_size, dtype=np.float32)
+            action_mask[int(action)] = 1.0
+        elif isinstance(action, np.ndarray) and action.shape == (
+            self.action_size,
+        ):
+            action_mask = np.asarray(action, dtype=np.float32)
+            if not np.isfinite(action_mask).all() or not np.isin(
+                action_mask, (0.0, 1.0)
+            ).all():
+                raise ValueError("A máscara de ações deve conter apenas zeros e uns.")
+            action_mask = action_mask.copy()
+        else:
+            selected = np.asarray(action)
+            if selected.ndim != 1 or not np.issubdtype(
+                selected.dtype, np.integer
+            ) or np.issubdtype(selected.dtype, np.bool_):
+                raise TypeError("A ação deve ser um índice ou uma lista de índices.")
+            if np.any(selected < 0) or np.any(selected >= self.action_size):
+                raise ValueError("Ação fora do espaço de ações.")
+            if np.unique(selected).size != selected.size:
+                raise ValueError("A ação conjunta contém índices duplicados.")
+            action_mask = np.zeros(self.action_size, dtype=np.float32)
+            action_mask[selected] = 1.0
+
         transition = Transition(
-            obs.copy(), int(action), float(reward), next_obs.copy(), bool(done)
+            obs.copy(), action_mask, float(reward), next_obs.copy(), bool(done)
         )
         if len(self.buffer) < self.capacity:
             self.buffer.append(transition)
@@ -92,7 +129,9 @@ class ReplayBuffer:
         transitions = [self.buffer[index] for index in indices]
         return Batch(
             obs=np.asarray([item.obs for item in transitions], dtype=np.float32),
-            actions=np.asarray([item.action for item in transitions], dtype=np.int64),
+            actions=np.asarray(
+                [item.action for item in transitions], dtype=np.float32
+            ),
             rewards=np.asarray([item.reward for item in transitions], dtype=np.float32),
             next_obs=np.asarray(
                 [item.next_obs for item in transitions], dtype=np.float32
@@ -122,6 +161,7 @@ class SelectionClientAgent:
         seed: int | None = None,
         observation_size: int | None = None,
         action_size: int | None = None,
+        selection_size: int | None = None,
     ) -> None:
         self.env = env
         self.selection_mode = env is None
@@ -132,6 +172,15 @@ class SelectionClientAgent:
                 )
             self.state_size = int(observation_size)
             self.action_size = int(action_size)
+            if selection_size is not None and (
+                isinstance(selection_size, bool)
+                or not isinstance(selection_size, (int, np.integer))
+                or selection_size <= 0
+            ):
+                raise ValueError("selection_size deve ser um inteiro positivo.")
+            self.selection_size = (
+                None if selection_size is None else int(selection_size)
+            )
         else:
             if not hasattr(env.action_space, "n"):
                 raise TypeError("O ambiente deve possuir um espaço de ações discreto.")
@@ -141,6 +190,9 @@ class SelectionClientAgent:
                 )
             self.state_size = int(np.prod(env.observation_space.shape))
             self.action_size = int(env.action_space.n)
+            if selection_size is not None:
+                raise ValueError("selection_size só é válido no modo de seleção.")
+            self.selection_size = None
         if self.state_size <= 0 or self.action_size <= 0:
             raise ValueError("As dimensões de estado e ação devem ser positivas.")
         self.steps_done = 0
@@ -191,7 +243,10 @@ class SelectionClientAgent:
             self.policy_net.parameters(), lr=self.learning_rate, amsgrad=True
         )
         self.memory = ReplayBuffer(
-            self.memory_size, self.state_size, np.random.default_rng(seed)
+            self.memory_size,
+            self.state_size,
+            self.action_size,
+            np.random.default_rng(seed),
         )
         self.best_checkpoint_score = -math.inf
 
@@ -244,8 +299,16 @@ class SelectionClientAgent:
     ) -> list[int]:
         if not self.selection_mode:
             raise RuntimeError("select_clients requer um agente de seleção de clientes.")
+        if isinstance(num_selected, bool) or not isinstance(
+            num_selected, (int, np.integer)
+        ):
+            raise TypeError("num_selected deve ser um inteiro.")
         if num_selected <= 0:
             raise ValueError("num_selected deve ser maior que zero.")
+        if self.selection_size is None:
+            self.selection_size = int(num_selected)
+        elif self.selection_size != num_selected:
+            raise ValueError("num_selected deve corresponder a selection_size.")
 
         eligible_mask = np.asarray(eligible_mask, dtype=bool).reshape(-1)
         if eligible_mask.shape != (self.action_size,):
@@ -292,15 +355,11 @@ class SelectionClientAgent:
         if not selected_clients:
             return
 
-        client_reward = float(reward) / len(selected_clients)
-        for client_id in selected_clients:
-            self.memory.add(
-                state,
-                client_id,
-                client_reward,
-                next_state,
-                done,
-            )
+        if self.selection_size is None:
+            raise RuntimeError("selection_size deve ser definido antes do treino.")
+        if len(selected_clients) > self.selection_size:
+            raise ValueError("A ação conjunta excede selection_size.")
+        self.memory.add(state, selected_clients, reward, next_state, done)
 
     def optimize_model(self) -> float | None:
         if len(self.memory) < self.batch_size:
@@ -308,27 +367,28 @@ class SelectionClientAgent:
 
         batch = self.memory.sample(self.batch_size)
         obs = torch.as_tensor(batch.obs, dtype=torch.float32, device=device)
-        actions = torch.as_tensor(batch.actions, dtype=torch.long, device=device)
+        actions = torch.as_tensor(batch.actions, dtype=torch.float32, device=device)
         rewards = torch.as_tensor(batch.rewards, dtype=torch.float32, device=device)
         next_obs = torch.as_tensor(batch.next_obs, dtype=torch.float32, device=device)
         dones = torch.as_tensor(batch.dones, dtype=torch.float32, device=device)
 
-        state_action_values = self.policy_net(obs).gather(1, actions.unsqueeze(1)).squeeze(
-            1
-        )
+        # A Q da ação conjunta é fatorada como a soma dos valores dos clientes.
+        state_action_values = (self.policy_net(obs) * actions).sum(dim=1)
         with torch.no_grad():
             next_action_values = self.target_net(next_obs)
             if self.selection_mode:
+                if self.selection_size is None:
+                    raise RuntimeError("selection_size deve ser definido antes do treino.")
                 next_eligible = next_obs[:, -self.action_size :].bool()
                 next_action_values = next_action_values.masked_fill(
                     ~next_eligible, -torch.inf
                 )
-                next_state_values = next_action_values.max(dim=1).values
-                next_state_values = torch.where(
-                    next_eligible.any(dim=1),
-                    next_state_values,
-                    torch.zeros_like(next_state_values),
-                )
+                selected_values = next_action_values.topk(
+                    min(self.selection_size, self.action_size), dim=1
+                ).values
+                next_state_values = selected_values.masked_fill(
+                    torch.isneginf(selected_values), 0.0
+                ).sum(dim=1)
             else:
                 next_state_values = next_action_values.max(dim=1).values
             expected_values = rewards + self.gamma * next_state_values * (1 - dones)
@@ -361,9 +421,10 @@ class SelectionClientAgent:
             f".{checkpoint_path.name}.tmp"
         )
         checkpoint = {
-            "format_version": 1,
+            "format_version": 2,
             "state_size": self.state_size,
             "action_size": self.action_size,
+            "selection_size": self.selection_size,
             "policy_net": self.policy_net.state_dict(),
             "target_net": self.target_net.state_dict(),
             "optimizer": self.optimizer.state_dict(),
@@ -383,21 +444,30 @@ class SelectionClientAgent:
             "format_version",
             "state_size",
             "action_size",
+            "selection_size",
             "policy_net",
             "target_net",
             "optimizer",
             "steps_done",
             "best_score",
         }
-        if not isinstance(checkpoint, dict) or not required_fields.issubset(checkpoint):
+        if not isinstance(checkpoint, dict) or "format_version" not in checkpoint:
             raise ValueError("Formato de checkpoint DQN inválido.")
-        if checkpoint["format_version"] != 1:
-            raise ValueError("Versão de checkpoint DQN não suportada.")
+        if checkpoint["format_version"] != 2:
+            raise ValueError(
+                "Checkpoint DQN incompatível com ações conjuntas; "
+                "inicie um novo checkpoint."
+            )
+        if not required_fields.issubset(checkpoint):
+            raise ValueError("Formato de checkpoint DQN inválido.")
         if (
             checkpoint["state_size"] != self.state_size
             or checkpoint["action_size"] != self.action_size
+            or checkpoint["selection_size"] != self.selection_size
         ):
-            raise ValueError("Checkpoint incompatível com as dimensões do agente.")
+            raise ValueError(
+                "Checkpoint incompatível com as dimensões ou seleção do agente."
+            )
 
         best_score = float(checkpoint["best_score"])
         steps_done = checkpoint["steps_done"]

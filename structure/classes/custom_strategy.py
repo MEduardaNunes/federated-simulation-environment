@@ -398,6 +398,7 @@ class SimulationDQN(SimulationFedAvg):
             Path(checkpoint_path) if checkpoint_path is not None else None
         )
         self._pending_state: np.ndarray | None = None
+        self._pending_selected_indices: list[int] | None = None
         self.reward_history: list[float] = []
 
     def configure_train(
@@ -438,6 +439,7 @@ class SimulationDQN(SimulationFedAvg):
             candidate_mask,
             self.num_selected,
         )
+        self._pending_selected_indices = selected_indices.copy()
         selected_index_set = set(selected_indices)
         selected_messages = [
             message
@@ -456,20 +458,22 @@ class SimulationDQN(SimulationFedAvg):
         self,
         next_observation: np.ndarray,
         reward: float,
-        selected_mask: np.ndarray,
         next_eligible_mask: np.ndarray,
         done: bool,
     ) -> None:
-        if self._pending_state is None:
+        if (
+            self._pending_state is None
+            or self._pending_selected_indices is None
+        ):
             raise RuntimeError("Não há uma ação DQN pendente para esta rodada.")
 
-        actual_selected = np.flatnonzero(np.asarray(selected_mask, dtype=bool)).tolist()
+        selected_indices = self._pending_selected_indices
         next_state = self.selection_agent.selection_state(
             next_observation, next_eligible_mask
         )
         self.selection_agent.remember_selection(
             self._pending_state,
-            actual_selected,
+            selected_indices,
             reward,
             next_state,
             done,
@@ -480,7 +484,7 @@ class SimulationDQN(SimulationFedAvg):
         rolling_reward = float(np.mean(self.reward_history[-20:]))
         if (
             loss is not None
-            and actual_selected
+            and selected_indices
             and self.checkpoint_path is not None
             and rolling_reward > self.selection_agent.best_checkpoint_score
         ):
@@ -494,3 +498,4 @@ class SimulationDQN(SimulationFedAvg):
                 f"{self.checkpoint_path}"
             )
         self._pending_state = None
+        self._pending_selected_indices = None

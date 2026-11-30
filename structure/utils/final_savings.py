@@ -57,6 +57,108 @@ def _plot_smoothed_metric(ax, df, metric, moving_average, color):
     ax.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
 
 
+def plot_reward_history(rounds, rewards, output_path, dpi=150):
+    """Salva o gráfico das recompensas recebidas até a rodada atual."""
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    sns.set_theme(style="whitegrid", palette="colorblind")
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(
+        rounds,
+        rewards,
+        color=sns.color_palette("colorblind")[4],
+        marker="o",
+        linewidth=2,
+    )
+    ax.set_title("Recompensa recebida por rodada", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Rodada")
+    ax.set_ylabel("Recompensa")
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
+    sns.despine()
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+
+
+def aggregate_reward_metrics_and_plots(input_dir, output_dir, dpi=300):
+    """Agrega as recompensas das seeds por rodada e gera o gráfico agregado."""
+    input_dir, csv_paths = _find_seed_metrics(input_dir)
+    output_dir = Path(output_dir)
+    frames = []
+
+    for csv_path in csv_paths:
+        frame = pd.read_csv(csv_path)
+        frame.columns = frame.columns.str.strip()
+        missing_columns = {"server_round", "reward"}.difference(frame.columns)
+        if missing_columns:
+            raise ValueError(
+                f"{csv_path} não contém as colunas obrigatórias: "
+                f"{', '.join(sorted(missing_columns))}"
+            )
+
+        frame = frame[["server_round", "reward"]].rename(
+            columns={"server_round": "round"}
+        )
+        for column in ("round", "reward"):
+            frame[column] = pd.to_numeric(frame[column], errors="raise")
+            if frame[column].isna().any() or not frame[column].map(
+                math.isfinite
+            ).all():
+                raise ValueError(f"{csv_path} contém valores inválidos em {column}")
+
+        if (frame["round"] % 1 != 0).any():
+            raise ValueError(f"{csv_path} contém números de rodada não inteiros")
+        if frame["round"].duplicated().any():
+            raise ValueError(f"{csv_path} contém rodadas duplicadas")
+        frame["round"] = frame["round"].astype(int)
+        frames.append(frame)
+
+    expected_rounds = set(frames[0]["round"])
+    for csv_path, frame in zip(csv_paths[1:], frames[1:]):
+        if set(frame["round"]) != expected_rounds:
+            raise ValueError(
+                f"{csv_path} não possui o mesmo conjunto de rodadas dos demais CSVs"
+            )
+
+    aggregated = (
+        pd.concat(frames, ignore_index=True)
+        .groupby("round", as_index=False)
+        .agg(reward_mean=("reward", "mean"), reward_std=("reward", "std"))
+        .sort_values("round")
+        .reset_index(drop=True)
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    aggregated.to_csv(output_dir / "aggregated_rewards.csv", index=False)
+
+    sns.set_theme(style="whitegrid", palette="colorblind")
+    color = sns.color_palette("colorblind")[4]
+    means = aggregated["reward_mean"]
+    stds = aggregated["reward_std"].fillna(0)
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.plot(aggregated["round"], means, color=color, linewidth=2.5, label="Média")
+    ax.fill_between(
+        aggregated["round"],
+        means - stds,
+        means + stds,
+        color=color,
+        alpha=0.2,
+        label="Média ± desvio padrão",
+    )
+    ax.set_title("Recompensa agregada por rodada", fontsize=14, fontweight="bold")
+    ax.set_xlabel("Rodada")
+    ax.set_ylabel("Recompensa")
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=10, integer=True))
+    ax.legend()
+    sns.despine()
+    fig.tight_layout()
+    fig.savefig(output_dir / "reward_curve.png", dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+
+    print(f"Recompensas agregadas de {len(csv_paths)} seeds salvas em {output_dir}")
+    return aggregated
+
+
 def aggregate_metrics_and_plots(input_dir, output_dir, dpi=300):
     """
     Agrega métricas por rodada de vários CSVs de seeds e gera CSV e gráficos.

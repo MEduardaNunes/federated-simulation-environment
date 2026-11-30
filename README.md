@@ -46,9 +46,9 @@ Define uma lista não vazia de seeds inteiras, entre `0` e `2**32 - 1`. O projet
 seeds = "[42, 123, 456]"
 ```
 
-Os resultados de uma execução são salvos em `results/<horario-inicial>/seed-<valor-da-seed>`, mantendo os arquivos de cada seed organizados dentro da pasta identificada pelo horário de início do treinamento. Os arquivos `round_metrics` ficam em `metrics/` dentro de cada diretório de seed.
+Os resultados de uma execução são salvos em `results/<horario-inicial>/seed-<valor-da-seed>`, mantendo os arquivos de cada seed organizados dentro da pasta identificada pelo horário de início do treinamento. Os arquivos `round_metrics` ficam em `metrics/` dentro de cada diretório de seed. O CSV inclui a recompensa recebida em cada rodada, e `reward_per_round.png` é atualizado ao final de cada rodada.
 
-Ao executar o treinamento normal, as métricas por rodada entre as seeds são consolidadas automaticamente após a conclusão de todas elas. Os arquivos `aggregated_metrics.csv`, `accuracy_curve.png`, `loss_curve.png`, `communication_bytes.png` e `communication_cost.png` são salvos em `results/<horario-inicial>/aggregate/`. Os bytes de envio incluem todos os clientes selecionados (os 10 selecionados no POC, quando `K=10`); os bytes de retorno incluem somente as respostas válidas. A métrica de custo soma `c_i` (coluna 4 do estado MDP, em segundos) no envio para todos os selecionados e no retorno somente para quem respondeu validamente. Os CSVs guardam totais e valores separados de envio e retorno. Os gráficos mostram a média e a faixa de um desvio padrão entre os CSVs, com resolução de 300 DPI.
+Ao executar o treinamento normal, as recompensas e métricas por rodada entre as seeds são consolidadas automaticamente após a conclusão de todas elas. `aggregated_rewards.csv` e `reward_curve.png` (média e faixa de um desvio padrão entre as seeds) são salvos em `results/<horario-inicial>/aggregate/`. Quando `save-result` está habilitado, essa pasta também contém `aggregated_metrics.csv`, `accuracy_curve.png`, `loss_curve.png`, `communication_bytes.png` e `communication_cost.png`. Os bytes de envio incluem todos os clientes selecionados (os 10 selecionados no POC, quando `K=10`); os bytes de retorno incluem somente as respostas válidas. A métrica de custo soma `c_i` (coluna 4 do estado MDP, em segundos) no envio para todos os selecionados e no retorno somente para quem respondeu validamente. Os CSVs guardam totais e valores separados de envio e retorno. Os gráficos mostram a média e a faixa de um desvio padrão entre os CSVs, com resolução de 300 DPI.
 
 Para executar somente a agregação de uma execução já concluída, sem iniciar o treinamento:
 
@@ -199,7 +199,7 @@ save-model = false
 save-result = true
 ```
 
-O agente DQN salva o melhor checkpoint em `results/dqn_checkpoints/seed-<seed>.pt`, considerando a média das recompensas das últimas 20 rodadas. Se o arquivo já existir, ele é carregado automaticamente no início da execução para a mesma seed. Essa opção é independente de `save-model`, que controla apenas o modelo global de classificação.
+O agente DQN modela a ação de uma rodada como o conjunto de clientes selecionados: o valor Q do conjunto é a soma dos valores Q individuais, e o replay buffer guarda uma transição por rodada com a recompensa integral. A ação registrada é a seleção enviada, mesmo que alguns clientes não respondam; as respostas continuam sendo usadas para atualizar o estado do ambiente. A recompensa de comunicação usa a média dos custos dos clientes selecionados, normalizada pelos custos mínimo e máximo fixos do conjunto de clientes; a recompensa de justiça é a variação do índice de Jain em relação à rodada anterior. O agente salva o melhor checkpoint em `results/dqn_checkpoints/reward-v2/seed-<seed>.pt`, considerando a média das recompensas das últimas 20 rodadas. A versão do caminho evita reutilizar checkpoints treinados com a definição anterior de recompensa. Essa opção é independente de `save-model`, que controla apenas o modelo global de classificação.
 
 ## Rodando o projeto
 

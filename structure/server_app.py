@@ -28,7 +28,9 @@ from structure.utils.environment_utils import (
     generate_client_communication_costs,
 )
 from structure.utils.final_savings import (
+    aggregate_reward_metrics_and_plots,
     aggregate_metrics_and_plots,
+    plot_reward_history,
     save_config_metrics_and_plots,
 )
 
@@ -85,10 +87,15 @@ def main(grid: Grid, context: Context) -> None:
                     "total_communication_cost_seconds",
                     "communication_cost_sent_seconds",
                     "communication_cost_received_seconds",
+                    "reward",
                 ]
             )
         run_training_for_seed(grid, context, seed, seed_output_dir)
 
+    aggregate_reward_metrics_and_plots(
+        input_dir=run_output_dir,
+        output_dir=run_output_dir / "aggregate",
+    )
     if context.run_config["save-result"]:
         aggregate_metrics_and_plots(
             input_dir=run_output_dir,
@@ -163,6 +170,7 @@ def run_training_for_seed(
 
     sim_env.reset(seed=seed)
     round_client_losses: dict[int, float] = {}
+    reward_history: list[float] = []
     selection_strategy: SimulationDQN | None = None
 
     def aggregate_training_metrics(
@@ -223,6 +231,8 @@ def run_training_for_seed(
             alpha,
             seed,
             selection_strategy,
+            reward_history,
+            seed_output_dir / "reward_per_round.png",
         )
 
         return metrics
@@ -285,9 +295,17 @@ def run_training_for_seed(
             env=None,
             observation_size=sim_env.num_clients * 7,
             action_size=sim_env.num_clients,
+            # Há uma transição conjunta por rodada, então o lote é menor.
+            batch_size=32,
+            selection_size=K,
             seed=seed,
         )
-        checkpoint_path = Path("results") / "dqn_checkpoints" / f"seed-{seed}.pt"
+        checkpoint_path = (
+            Path("results")
+            / "dqn_checkpoints"
+            / "reward-v2"
+            / f"seed-{seed}.pt"
+        )
         if checkpoint_path.exists():
             previous_best = selection_agent.load_checkpoint(checkpoint_path)
             print(
@@ -367,6 +385,8 @@ def global_evaluate(
     alpha: float = 0.5,
     seed: int = 42,
     selection_strategy: SimulationDQN | None = None,
+    reward_history: list[float] | None = None,
+    reward_plot_path: Path | None = None,
 ) -> MetricRecord:
     """
     Avalia modelo centralizado com todo o dataset de validação.
@@ -403,21 +423,6 @@ def global_evaluate(
         communication_cost_sent = sim_env.communication_cost_sent
         communication_cost_received = sim_env.communication_cost_received
 
-        with round_metrics_path.open("a", newline="", encoding="utf-8") as metrics_file:
-            csv.writer(metrics_file).writerow(
-                [
-                    server_round,
-                    test_loss,
-                    test_acc,
-                    comm_bytes,
-                    communication_bytes_sent,
-                    communication_bytes_received,
-                    comm_cost,
-                    communication_cost_sent,
-                    communication_cost_received,
-                ]
-            )
-
         # Construção da máscara de clientes selecionados e losses
         clients_selected = np.zeros(sim_env.num_clients, dtype=bool)
         losses = np.zeros(sim_env.num_clients, dtype=np.float32)
@@ -433,11 +438,33 @@ def global_evaluate(
             clients_selected=clients_selected,
             client_losses=losses,
         )
+        with round_metrics_path.open("a", newline="", encoding="utf-8") as metrics_file:
+            csv.writer(metrics_file).writerow(
+                [
+                    server_round,
+                    test_loss,
+                    test_acc,
+                    comm_bytes,
+                    communication_bytes_sent,
+                    communication_bytes_received,
+                    comm_cost,
+                    communication_cost_sent,
+                    communication_cost_received,
+                    reward,
+                ]
+            )
+        if reward_history is not None:
+            reward_history.append(float(reward))
+            if reward_plot_path is not None:
+                plot_reward_history(
+                    range(1, len(reward_history) + 1),
+                    reward_history,
+                    reward_plot_path,
+                )
         if selection_strategy is not None:
             selection_strategy.observe_transition(
                 next_observation=next_obs,
                 reward=reward,
-                selected_mask=clients_selected,
                 next_eligible_mask=info["eligible_clients_mask"],
                 done=done,
             )
