@@ -45,6 +45,21 @@ app = ServerApp()
 round_metrics_path = Path.cwd() / "round_metrics.csv"
 
 
+def _load_global_model_checkpoint(model: torch.nn.Module, path: Path) -> None:
+    state_dict = torch.load(path, map_location="cpu", weights_only=True)
+    model.load_state_dict(state_dict)
+
+
+def _save_global_model_checkpoint(model_arrays: ArrayRecord, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_name(f".{path.name}.tmp")
+    try:
+        torch.save(model_arrays.to_torch_state_dict(), temporary_path)
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 @app.main()
 def main(grid: Grid, context: Context) -> None:
     """
@@ -181,6 +196,7 @@ def run_training_for_seed(
     round_client_losses: dict[int, float] = {}
     reward_history: list[float] = []
     selection_strategy: SimulationDQN | None = None
+    model_checkpoint_path: Path | None = None
 
     def aggregate_training_metrics(
         records: list[RecordDict], weighting_key: str
@@ -243,6 +259,21 @@ def run_training_for_seed(
             reward_history,
             seed_output_dir / "reward_per_round.png",
         )
+
+        if (
+            model_checkpoint_path is not None
+            and selection_strategy is not None
+            and server_round > 0
+            and (
+                server_round % selection_strategy.checkpoint_interval == 0
+                or server_round >= num_rounds
+            )
+        ):
+            _save_global_model_checkpoint(model_arrays, model_checkpoint_path)
+            print(
+                f"[Modelo global] Checkpoint salvo na rodada {server_round} "
+                f"em {model_checkpoint_path}"
+            )
 
         return metrics
 
@@ -345,6 +376,16 @@ def run_training_for_seed(
             / config_fingerprint
             / f"seed-{seed}.pt"
         )
+        model_checkpoint_path = checkpoint_path.with_name(
+            f"global-model-seed-{seed}.pt"
+        )
+        if model_checkpoint_path.exists():
+            _load_global_model_checkpoint(global_model, model_checkpoint_path)
+            arrays = ArrayRecord(global_model.state_dict())
+            print(
+                f"[Modelo global] Checkpoint carregado de "
+                f"{model_checkpoint_path}"
+            )
         if checkpoint_path.exists():
             previous_best = selection_agent.load_checkpoint(checkpoint_path)
             print(

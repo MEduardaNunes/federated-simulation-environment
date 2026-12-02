@@ -3,10 +3,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import torch
+from flwr.app import ArrayRecord
 
 from structure.classes.agent import ReplayBuffer, SelectionClientAgent
 from structure.classes.custom_strategy import SimulationDQN
 from structure.classes.federated_classes import SimulationEnvironment
+from structure.server_app import (
+    _load_global_model_checkpoint,
+    _save_global_model_checkpoint,
+)
 
 
 class ReplayBufferTests(unittest.TestCase):
@@ -67,6 +73,23 @@ class SelectionClientAgentTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "unknown_parameter"):
                 SelectionClientAgent.from_yaml(config_path)
+
+    def test_global_model_checkpoint_round_trip(self):
+        source_model = torch.nn.Linear(2, 1)
+        restored_model = torch.nn.Linear(2, 1)
+
+        with TemporaryDirectory() as temp_dir:
+            checkpoint_path = Path(temp_dir) / "global-model.pt"
+            _save_global_model_checkpoint(
+                ArrayRecord(source_model.state_dict()),
+                checkpoint_path,
+            )
+            _load_global_model_checkpoint(restored_model, checkpoint_path)
+
+        for source, restored in zip(
+            source_model.parameters(), restored_model.parameters()
+        ):
+            torch.testing.assert_close(source, restored)
 
     def test_selection_replay_keeps_one_joint_transition(self):
         agent = SelectionClientAgent(
