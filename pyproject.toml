@@ -33,7 +33,7 @@ serverapp = "structure.server_app:app"
 clientapp = "structure.client_app:app"
 
 [tool.flwr.app.config]
-seeds = "[42]"
+seeds = "[42, 43, 44, 45, 46]"
 num-server-rounds = 100
 fraction-evaluate = 0.0
 fraction-train = 1.0
@@ -49,3 +49,5 @@ K = 10
 
 save-model = false
 save-result = true
+agent-config-path = "hyperparameters/agent.yaml"
+resume-checkpoints = true

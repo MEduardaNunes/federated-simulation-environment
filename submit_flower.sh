@@ -3,7 +3,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
-#SBATCH --mem=16G
+#SBATCH --mem=32G
 #SBATCH --time=04:00:00
 #SBATCH --output=/slurm/flower-sim%j.out
 #SBATCH --error=/slurm/flower-sim%j.err
@@ -13,8 +13,9 @@
 
 source ~/miniconda3/bin/activate
 conda activate sim-env
+cd ~/home_folder/mes-06/federated-simulation-environment/
 
 export HF_DATASETS_OFFLINE=1
 export RAY_DISABLE_DASHBOARD=1
 
-make run-complete
+make search-hyperparameters ROUNDS=200

@@ -331,7 +331,15 @@ def run_training_for_seed(
 
     elif strategy_name == "DQN":
         K = int(context.run_config["K"])
+        resume_checkpoints = context.run_config.get("resume-checkpoints", True)
+        if not isinstance(resume_checkpoints, bool):
+            raise TypeError("resume-checkpoints deve ser booleano.")
+
         selection_agent = SelectionClientAgent.from_yaml(
+            config_path=context.run_config.get(
+                "agent-config-path",
+                "hyperparameters/agent.yaml",
+            ),
             env=None,
             observation_size=sim_env.num_clients * 7,
             action_size=sim_env.num_clients,
@@ -379,14 +387,14 @@ def run_training_for_seed(
         model_checkpoint_path = checkpoint_path.with_name(
             f"global-model-seed-{seed}.pt"
         )
-        if model_checkpoint_path.exists():
+        if resume_checkpoints and model_checkpoint_path.exists():
             _load_global_model_checkpoint(global_model, model_checkpoint_path)
             arrays = ArrayRecord(global_model.state_dict())
             print(
                 f"[Modelo global] Checkpoint carregado de "
                 f"{model_checkpoint_path}"
             )
-        if checkpoint_path.exists():
+        if resume_checkpoints and checkpoint_path.exists():
             previous_best = selection_agent.load_checkpoint(checkpoint_path)
             print(
                 f"[DQN] Checkpoint carregado de {checkpoint_path} "

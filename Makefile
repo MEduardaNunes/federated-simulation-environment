@@ -1,7 +1,7 @@
 GPU_IDS ?= 1
 GPU_COUNT ?= 1
 
-.PHONY: tests
+.PHONY: tests search-hyperparameters
 
 run:
 	flwr run . --stream
@@ -27,3 +27,6 @@ install-dependences:
 
 tests:
 	python3 -m unittest discover -s tests -p "test_*.py" -v
+
+search-hyperparameters:
+	python3 scripts/search_agent_hyperparameters.py $(if $(ROUNDS),--rounds $(ROUNDS))

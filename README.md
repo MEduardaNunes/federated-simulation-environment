@@ -201,6 +201,22 @@ save-result = true
 
 O agente DQN modela a ação de uma rodada como o conjunto de clientes selecionados: o valor Q do conjunto é a soma dos valores Q individuais, e o replay buffer guarda uma transição por rodada com a recompensa integral. A ação registrada é a seleção enviada, mesmo que alguns clientes não respondam; as respostas continuam sendo usadas para atualizar o estado do ambiente. A recompensa de comunicação usa o benefício relativo dos custos dos clientes selecionados: vale `1` para o menor custo médio possível e `0` para o maior, sem gerar uma penalidade fixa negativa. A diferença de acurácia é tratada simetricamente, e a recompensa de justiça é a variação do índice de Jain em relação à rodada anterior. Os arquivos por seed e `aggregated_reward_components.csv` registram separadamente os deltas brutos e as contribuições ponderadas de acurácia, comunicação e justiça. O agente DQN salva snapshots a cada 10 rodadas e na rodada final em `results/dqn_checkpoints/<hash-da-configuracao>/seed-<seed>.pt`. O modelo global é salvo no mesmo diretório como `global-model-seed-<seed>.pt`, com a mesma frequência, e carregado no início da próxima execução com a mesma configuração e seed, quando existir. O hash considera os hiperparâmetros de `hyperparameters/agent.yaml` e a configuração efetiva do ambiente. A opção `save-model` continua controlando o salvamento adicional do modelo final na pasta de resultados da execução.
 
+### Busca de hiperparâmetros do agente DQN
+
+Os arquivos em `hyperparameters/search/` definem quatro candidatos para cada hiperparâmetro do agente. Execute a busca isolada com:
+
+```bash
+make search-hyperparameters
+```
+
+Cada candidato altera um parâmetro, mantendo os demais nos valores de `hyperparameters/agent.yaml`. O valor-base aparece em cada lista e é avaliado uma única vez; a recompensa é a média de `reward_mean` em todas as rodadas de `aggregated_rewards.csv`, usando as seeds configuradas no `pyproject.toml`. A busca também executa uma validação da combinação dos melhores valores individuais. Os trials não carregam checkpoints anteriores; os resultados, `summary.csv` e `best_agent.yaml` ficam em `results/hyperparameter_search/<id-da-busca>/`. Use `make search-hyperparameters ROUNDS=N` para sobrescrever o número de rodadas durante a busca.
+
+Para iniciar uma execução com a configuração selecionada, informe o arquivo gerado:
+
+```bash
+flwr run . --run-config "agent-config-path=results/hyperparameter_search/<id-da-busca>/best_agent.yaml"
+```
+
 ## Rodando o projeto
 
 Para rodar a simulação e visualizar os logs do treinamento, rode o comando:
