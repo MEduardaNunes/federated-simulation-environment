@@ -1,6 +1,8 @@
 GPU_IDS ?= 1
 GPU_COUNT ?= 1
 
+.PHONY: tests
+
 run:
 	flwr run . --stream
 
@@ -22,3 +24,6 @@ clean-results:
 
 install-dependences:
 	pip install -e .
+
+tests:
+	python3 -m unittest discover -s tests -p "test_*.py" -v

@@ -198,6 +198,53 @@ class SimulationEnvironmentRewardTests(unittest.TestCase):
 
 
 class SimulationDQNTests(unittest.TestCase):
+    def test_saves_checkpoint_at_interval_and_final_round(self):
+        class AgentStub:
+            best_checkpoint_score = float("-inf")
+
+            def selection_state(self, observation, eligible_mask):
+                return np.asarray(observation)
+
+            def remember_selection(self, state, selected, reward, next_state, done):
+                pass
+
+            def optimize_model(self):
+                return None
+
+            def update_target_network(self):
+                pass
+
+            def save_checkpoint(self, path, score):
+                self.saved = (path, score)
+
+        strategy = object.__new__(SimulationDQN)
+        strategy._pending_state = np.zeros(2, dtype=np.float32)
+        strategy._pending_selected_indices = [0]
+        strategy.selection_agent = AgentStub()
+        strategy.simulation_environment = type("Environment", (), {"round": 9})()
+        strategy.checkpoint_path = "checkpoint.pt"
+        strategy.checkpoint_interval = 10
+        strategy.reward_history = []
+
+        def observe(round_number, done=False):
+            strategy.simulation_environment.round = round_number
+            strategy._pending_state = np.zeros(2, dtype=np.float32)
+            strategy._pending_selected_indices = [0]
+            strategy.observe_transition(
+                next_observation=np.ones(2, dtype=np.float32),
+                reward=0.5,
+                next_eligible_mask=np.ones(1, dtype=bool),
+                done=done,
+            )
+
+        observe(9)
+        self.assertFalse(hasattr(strategy.selection_agent, "saved"))
+        observe(10)
+        self.assertEqual(strategy.selection_agent.saved, ("checkpoint.pt", 0.5))
+        del strategy.selection_agent.saved
+        observe(11, done=True)
+        self.assertEqual(strategy.selection_agent.saved, ("checkpoint.pt", 0.5))
+
     def test_replay_uses_selected_clients_not_responders(self):
         class AgentStub:
             def selection_state(self, observation, eligible_mask):

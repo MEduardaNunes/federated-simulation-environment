@@ -383,10 +383,17 @@ class SimulationDQN(SimulationFedAvg):
         selection_agent: SelectionClientAgent,
         simulation_environment: SimulationEnvironment,
         checkpoint_path: str | Path | None = None,
+        checkpoint_interval: int = 10,
         **kwargs,
     ):
         if num_selected <= 0:
             raise ValueError("num_selected deve ser maior que zero.")
+        if (
+            isinstance(checkpoint_interval, bool)
+            or not isinstance(checkpoint_interval, (int, np.integer))
+            or checkpoint_interval <= 0
+        ):
+            raise ValueError("checkpoint_interval deve ser um inteiro positivo.")
         super().__init__(
             *args,
             simulation_environment=simulation_environment,
@@ -397,6 +404,7 @@ class SimulationDQN(SimulationFedAvg):
         self.checkpoint_path = (
             Path(checkpoint_path) if checkpoint_path is not None else None
         )
+        self.checkpoint_interval = int(checkpoint_interval)
         self._pending_state: np.ndarray | None = None
         self._pending_selected_indices: list[int] | None = None
         self.reward_history: list[float] = []
@@ -478,22 +486,24 @@ class SimulationDQN(SimulationFedAvg):
             next_state,
             done,
         )
-        loss = self.selection_agent.optimize_model()
+        self.selection_agent.optimize_model()
         self.selection_agent.update_target_network()
         self.reward_history.append(float(reward))
         rolling_reward = float(np.mean(self.reward_history[-20:]))
         if (
-            loss is not None
-            and selected_indices
-            and self.checkpoint_path is not None
-            and rolling_reward > self.selection_agent.best_checkpoint_score
+            self.checkpoint_path is not None
+            and (
+                done
+                or self.simulation_environment.round % self.checkpoint_interval == 0
+            )
         ):
             self.selection_agent.save_checkpoint(
                 self.checkpoint_path,
                 rolling_reward,
             )
             print(
-                "[DQN] Melhor checkpoint salvo "
+                f"[DQN] Checkpoint salvo na rodada "
+                f"{self.simulation_environment.round} "
                 f"(recompensa móvel: {rolling_reward:.6f}) em "
                 f"{self.checkpoint_path}"
             )

@@ -251,6 +251,7 @@ class SelectionClientAgent:
         self.batch_size = batch_size
         self.gamma = gamma
         self.memory_size = memory_size
+        self.hidden_sizes = tuple(hidden_sizes)
         self.rng = np.random.default_rng(seed)
 
         self.episode_durations: list[int] = []
@@ -261,10 +262,10 @@ class SelectionClientAgent:
         self.wins_rates: list[float] = []
 
         self.policy_net = QNetwork(
-            self.state_size, self.action_size, list(hidden_sizes)
+            self.state_size, self.action_size, list(self.hidden_sizes)
         ).to(device)
         self.target_net = QNetwork(
-            self.state_size, self.action_size, list(hidden_sizes)
+            self.state_size, self.action_size, list(self.hidden_sizes)
         ).to(device)
         self.target_net.load_state_dict(self.policy_net.state_dict())
         self.target_net.eval()
@@ -278,6 +279,22 @@ class SelectionClientAgent:
             np.random.default_rng(seed),
         )
         self.best_checkpoint_score = -math.inf
+
+    def checkpoint_hyperparameters(self) -> dict[str, int | float | list[int]]:
+        return {
+            "learning_rate": self.learning_rate,
+            "eps_start": self.eps_start,
+            "eps_end": self.eps_end,
+            "eps_decay": self.eps_decay,
+            "tau": self.tau,
+            "batch_size": self.batch_size,
+            "gamma": self.gamma,
+            "memory_size": self.memory_size,
+            "hidden_sizes": list(self.hidden_sizes),
+            "state_size": self.state_size,
+            "action_size": self.action_size,
+            "selection_size": self.selection_size or 0,
+        }
 
     def _state_tensor(self, state: np.ndarray | torch.Tensor) -> torch.Tensor:
         if isinstance(state, torch.Tensor):
@@ -449,6 +466,7 @@ class SelectionClientAgent:
         temporary_path = checkpoint_path.with_name(
             f".{checkpoint_path.name}.tmp"
         )
+        self.best_checkpoint_score = max(self.best_checkpoint_score, score)
         checkpoint = {
             "format_version": 2,
             "state_size": self.state_size,
@@ -458,15 +476,13 @@ class SelectionClientAgent:
             "target_net": self.target_net.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "steps_done": self.steps_done,
-            "best_score": score,
+            "best_score": self.best_checkpoint_score,
         }
         try:
             torch.save(checkpoint, temporary_path)
             temporary_path.replace(checkpoint_path)
         finally:
             temporary_path.unlink(missing_ok=True)
-        self.best_checkpoint_score = score
-
     def load_checkpoint(self, path: str | Path) -> float:
         checkpoint = torch.load(path, map_location=device, weights_only=True)
         required_fields = {

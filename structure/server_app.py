@@ -1,6 +1,8 @@
 import csv
 import os
 import ast
+import hashlib
+import json
 import shutil
 from pathlib import Path
 from datetime import datetime
@@ -162,14 +164,15 @@ def run_training_for_seed(
 
     global_model = Net(dataset)
     arrays = ArrayRecord(global_model.state_dict())
+    communication_costs = generate_client_communication_costs(
+        global_model, num_partitions, seed=seed
+    )
 
     sim_env = SimulationEnvironment(
         num_clients=num_partitions,
         divergences_kl=divergences_kl,
         number_of_examples=number_of_examples,
-        costs_communication=generate_client_communication_costs(
-            global_model, num_partitions, seed=seed
-        ),
+        costs_communication=communication_costs,
         max_rounds=num_rounds,
         seed=seed,
     )
@@ -304,10 +307,42 @@ def run_training_for_seed(
             selection_size=K,
             seed=seed,
         )
+        checkpoint_config = {
+            "agent": selection_agent.checkpoint_hyperparameters(),
+            "environment": {
+                "dataset": dataset,
+                "alpha_dirichlet": alpha,
+                "max_rounds": sim_env.max_rounds,
+                "num_clients": sim_env.num_clients,
+                "divergences_kl": divergences_kl.tolist(),
+                "number_of_examples": number_of_examples.tolist(),
+                "communication_costs": communication_costs.tolist(),
+                "availability": {
+                    "k_window": sim_env.availability_simulator.k_window,
+                    "p_on_on": sim_env.availability_simulator.p_on_on,
+                    "p_off_on": sim_env.availability_simulator.p_off_on,
+                },
+            },
+            "federated_training": {
+                "fraction_evaluate": fraction_evaluate,
+                "fraction_train": fraction_train,
+                "local_epochs": context.run_config["local-epochs"],
+                "learning_rate": lr,
+                "learning_rate_minimum": lr_minimum,
+                "batch_size": context.run_config["batch-size"],
+            },
+        }
+        config_fingerprint = hashlib.sha256(
+            json.dumps(
+                checkpoint_config,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         checkpoint_path = (
             Path("results")
             / "dqn_checkpoints"
-            / "reward-v3"
+            / config_fingerprint
             / f"seed-{seed}.pt"
         )
         if checkpoint_path.exists():
