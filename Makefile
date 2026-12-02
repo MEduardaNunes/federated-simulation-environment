@@ -11,7 +11,7 @@ run-simple:
 
 run-complete:
 	CUDA_VISIBLE_DEVICES=$(GPU_IDS) flwr run . --stream \
-    --run-config="num-server-rounds=200" \
+    --run-config="num-server-rounds=400" \
     --federation-config="num-supernodes=100 init-args-num-cpus=4 init-args-num-gpus=$(GPU_COUNT) client-resources-num-cpus=1 client-resources-num-gpus=0.5"
 
 clean-data:

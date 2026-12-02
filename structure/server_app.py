@@ -297,12 +297,10 @@ def run_training_for_seed(
 
     elif strategy_name == "DQN":
         K = int(context.run_config["K"])
-        selection_agent = SelectionClientAgent(
+        selection_agent = SelectionClientAgent.from_yaml(
             env=None,
             observation_size=sim_env.num_clients * 7,
             action_size=sim_env.num_clients,
-            # Há uma transição conjunta por rodada, então o lote é menor.
-            batch_size=32,
             selection_size=K,
             seed=seed,
         )

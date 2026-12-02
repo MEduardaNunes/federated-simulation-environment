@@ -1,0 +1,11 @@
+learning_rate: 0.0003
+eps_start: 0.9
+eps_end: 0.01
+eps_decay: 2500
+tau: 0.005
+batch_size: 32
+gamma: 0.99
+memory_size: 10000
+hidden_sizes:
+  - 128
+  - 128

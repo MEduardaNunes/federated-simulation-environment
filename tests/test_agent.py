@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -36,6 +38,36 @@ class ReplayBufferTests(unittest.TestCase):
 
 
 class SelectionClientAgentTests(unittest.TestCase):
+    def test_from_yaml_loads_hyperparameters_and_applies_runtime_overrides(self):
+        with TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "agent.yaml"
+            config_path.write_text(
+                "learning_rate: 0.001\nbatch_size: 1\nhidden_sizes: [8]\n",
+                encoding="utf-8",
+            )
+
+            agent = SelectionClientAgent.from_yaml(
+                config_path,
+                env=None,
+                observation_size=6,
+                action_size=3,
+                selection_size=2,
+                seed=7,
+            )
+
+        self.assertEqual(agent.learning_rate, 0.001)
+        self.assertEqual(agent.batch_size, 1)
+        self.assertEqual(agent.policy_net.net[0].out_features, 8)
+        self.assertEqual(agent.selection_size, 2)
+
+    def test_from_yaml_rejects_unknown_hyperparameters(self):
+        with TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "agent.yaml"
+            config_path.write_text("unknown_parameter: 1\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "unknown_parameter"):
+                SelectionClientAgent.from_yaml(config_path)
+
     def test_selection_replay_keeps_one_joint_transition(self):
         agent = SelectionClientAgent(
             env=None,

@@ -1,3 +1,4 @@
+import inspect
 import math
 from pathlib import Path
 from typing import NamedTuple
@@ -7,6 +8,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import torch.optim as optim
+import yaml
 
 from .neural_network import QNetwork
 
@@ -145,6 +147,33 @@ class ReplayBuffer:
 
 class SelectionClientAgent:
     """Agente DQN para ambientes vetoriais e seleção federada de clientes."""
+
+    @classmethod
+    def from_yaml(
+        cls,
+        config_path: str | Path | None = None,
+        **overrides: object,
+    ) -> "SelectionClientAgent":
+        if config_path is None:
+            config_path = (
+                Path(__file__).resolve().parents[2]
+                / "hyperparameters"
+                / "agent.yaml"
+            )
+
+        with Path(config_path).open(encoding="utf-8") as config_file:
+            config = yaml.safe_load(config_file)
+
+        if not isinstance(config, dict):
+            raise ValueError("A configuração YAML do agente deve ser um mapeamento.")
+
+        valid_parameters = set(inspect.signature(cls).parameters)
+        unknown_parameters = (set(config) | set(overrides)) - valid_parameters
+        if unknown_parameters:
+            names = ", ".join(sorted(unknown_parameters))
+            raise ValueError(f"Hiperparâmetros desconhecidos para o agente: {names}")
+
+        return cls(**(config | overrides))
 
     def __init__(
         self,
