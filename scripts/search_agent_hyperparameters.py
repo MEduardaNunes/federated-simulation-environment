@@ -6,11 +6,15 @@ import re
 import shutil
 import statistics
 import subprocess
-import tomli as tomllib
 from datetime import datetime
 from pathlib import Path
 
 import yaml
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +80,14 @@ def _run_directories() -> set[Path]:
 
 def _mean_reward(result_dir: Path) -> float:
     rewards_path = result_dir / "aggregate" / "aggregated_rewards.csv"
+    if not rewards_path.is_file():
+        raise RuntimeError(
+            "O trial Flower terminou sem gerar "
+            f"{rewards_path}. O Flower pode retornar status zero mesmo quando "
+            "o ServerApp falha; consulte os logs do trial para identificar a "
+            "causa da execução incompleta."
+        )
+
     with rewards_path.open(newline="", encoding="utf-8") as rewards_file:
         rewards = [
             float(row["reward_mean"])
@@ -121,9 +133,9 @@ def main() -> None:
 
     base_config = _read_yaml(BASE_CONFIG_PATH)
     search_space = _read_search_space(base_config)
-    flwr_command = shutil.which("flwr")
-    if flwr_command is None:
-        raise RuntimeError("Comando 'flwr' não encontrado no ambiente ativo.")
+    make_command = shutil.which("make")
+    if make_command is None:
+        raise RuntimeError("Comando 'make' não encontrado no ambiente ativo.")
 
     search_id = (
         datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -155,12 +167,9 @@ def main() -> None:
         )
         subprocess.run(
             [
-                flwr_command,
-                "run",
-                ".",
-                "--stream",
-                "--run-config",
-                run_config,
+                make_command,
+                "run-complete",
+                f"RUN_CONFIG={run_config}",
             ],
             cwd=ROOT,
             check=True,
