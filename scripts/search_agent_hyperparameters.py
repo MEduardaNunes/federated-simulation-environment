@@ -78,7 +78,7 @@ def _run_directories() -> set[Path]:
     }
 
 
-def _mean_reward(result_dir: Path) -> float:
+def _mean_reward(result_dir: Path, expected_rounds: int | None = None) -> float:
     rewards_path = result_dir / "aggregate" / "aggregated_rewards.csv"
     if not rewards_path.is_file():
         raise RuntimeError(
@@ -95,7 +95,151 @@ def _mean_reward(result_dir: Path) -> float:
         ]
     if not rewards:
         raise ValueError(f"Nenhuma recompensa encontrada em {rewards_path}.")
+    if expected_rounds is not None and len(rewards) != expected_rounds:
+        raise ValueError(
+            f"Esperava {expected_rounds} recompensas em {rewards_path}, "
+            f"mas encontrei {len(rewards)}."
+        )
     return statistics.fmean(rewards)
+
+
+def _config_key(config: dict, rounds: int) -> str:
+    return json.dumps(
+        {"config": config, "rounds": rounds},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _save_trial_cache(path: Path, cache: dict) -> None:
+    temporary_path = path.with_suffix(".tmp")
+    temporary_path.write_text(
+        json.dumps(cache, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    temporary_path.replace(path)
+
+
+def _load_trial_cache(path: Path) -> dict:
+    if not path.is_file():
+        return {"completed": {}, "pending": None}
+
+    cache = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(cache, dict)
+        or not isinstance(cache.get("completed"), dict)
+        or (
+            "pending" in cache
+            and cache["pending"] is not None
+            and not isinstance(cache["pending"], dict)
+        )
+    ):
+        raise ValueError(f"Cache de busca inválido: {path}.")
+    cache.setdefault("pending", None)
+    return cache
+
+
+def _recover_interrupted_trial(cache: dict, cache_path: Path) -> None:
+    pending = cache["pending"]
+    if pending is None:
+        return
+
+    previous_runs = set(pending["existing_runs"])
+    new_runs = sorted(
+        path for path in _run_directories()
+        if path.name not in previous_runs
+    )
+    if len(new_runs) > 1:
+        raise RuntimeError(
+            "Não foi possível recuperar o trial interrompido: "
+            f"foram encontrados {len(new_runs)} diretórios novos."
+        )
+
+    if new_runs:
+        result_dir = new_runs[0]
+        try:
+            score = _mean_reward(result_dir, pending["rounds"])
+        except (RuntimeError, ValueError, KeyError):
+            shutil.rmtree(result_dir)
+        else:
+            key = _config_key(pending["config"], pending["rounds"])
+            cache["completed"][key] = {
+                "mean_reward": score,
+                "result_dir": str(result_dir.relative_to(ROOT)),
+            }
+
+    cache["pending"] = None
+    _save_trial_cache(cache_path, cache)
+
+
+def _load_previous_search_results(rounds: int) -> dict[str, dict]:
+    search_root = RESULTS_DIR / "hyperparameter_search"
+    if not search_root.is_dir():
+        return {}
+
+    completed: dict[str, dict] = {}
+    for search_dir in search_root.iterdir():
+        summary_path = search_dir / "summary.csv"
+        if not search_dir.is_dir() or not summary_path.is_file():
+            continue
+
+        config_paths = [
+            *sorted((search_dir / "configs").glob("*.yaml")),
+            search_dir / "combined_validation.yaml",
+            search_dir / "best_agent.yaml",
+        ]
+        configs: list[tuple[Path, dict]] = []
+        for config_path in config_paths:
+            if config_path.is_file():
+                try:
+                    configs.append((config_path, _read_yaml(config_path)))
+                except (OSError, ValueError, yaml.YAMLError):
+                    continue
+
+        with summary_path.open(newline="", encoding="utf-8") as summary_file:
+            for row in csv.DictReader(summary_file):
+                parameter = row.get("parameter", "")
+                value = row.get("value", "")
+                result_value = row.get("result_dir", "")
+                if not result_value:
+                    continue
+
+                if parameter in {"combined_validation", "best_observed"}:
+                    config_path = (ROOT / value).resolve()
+                    matching_configs = [
+                        config for path, config in configs
+                        if path.resolve() == config_path
+                    ]
+                else:
+                    try:
+                        expected_value = json.loads(value)
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    matching_configs = [
+                        config for path, config in configs
+                        if path.parent == search_dir / "configs"
+                        and parameter in config
+                        and config[parameter] == expected_value
+                    ]
+
+                result_dir = (ROOT / result_value).resolve()
+                if (
+                    len(matching_configs) != 1
+                    or result_dir.parent != RESULTS_DIR.resolve()
+                    or result_dir not in _run_directories()
+                ):
+                    continue
+                try:
+                    score = _mean_reward(result_dir, rounds)
+                except (RuntimeError, ValueError, KeyError):
+                    continue
+
+                config = matching_configs[0]
+                completed[_config_key(config, rounds)] = {
+                    "mean_reward": score,
+                    "result_dir": str(result_dir.relative_to(ROOT)),
+                }
+    return completed
 
 
 def _write_summary(path: Path, rows: list[dict[str, str]]) -> None:
@@ -141,6 +285,15 @@ def main() -> None:
         datetime.now().strftime("%Y%m%d_%H%M%S")
         + f"_{os.getpid()}"
     )
+    search_root = RESULTS_DIR / "hyperparameter_search"
+    search_root.mkdir(parents=True, exist_ok=True)
+    trial_cache_path = search_root / "trial_cache.json"
+    trial_cache = _load_trial_cache(trial_cache_path)
+    _recover_interrupted_trial(trial_cache, trial_cache_path)
+    for key, result in _load_previous_search_results(rounds).items():
+        trial_cache["completed"].setdefault(key, result)
+    _save_trial_cache(trial_cache_path, trial_cache)
+
     search_dir = RESULTS_DIR / "hyperparameter_search" / search_id
     config_dir = search_dir / "configs"
     config_dir.mkdir(parents=True, exist_ok=False)
@@ -150,40 +303,105 @@ def main() -> None:
 
     score_cache: dict[str, tuple[float, Path]] = {}
     candidate_rows: list[dict[str, str]] = []
+    total_configurations = sum(map(len, search_space.values())) + 1
+    completed_configurations = 0
 
     def run_trial(config: dict, config_path: Path) -> tuple[float, Path]:
         config_path.write_text(
             yaml.safe_dump(config, sort_keys=False),
             encoding="utf-8",
         )
-        config_key = json.dumps(config, sort_keys=True, separators=(",", ":"))
-        if config_key in score_cache:
-            return score_cache[config_key]
+        config_key = _config_key(config, rounds)
+        cached_result = trial_cache["completed"].get(config_key)
+        if cached_result is not None:
+            result_dir = (ROOT / cached_result["result_dir"]).resolve()
+            if result_dir in _run_directories():
+                try:
+                    score = _mean_reward(result_dir, rounds)
+                except (RuntimeError, ValueError, KeyError):
+                    del trial_cache["completed"][config_key]
+                    _save_trial_cache(trial_cache_path, trial_cache)
+                else:
+                    score_cache[config_key] = (score, result_dir)
+                    return score, result_dir
+            else:
+                del trial_cache["completed"][config_key]
+                _save_trial_cache(trial_cache_path, trial_cache)
 
-        existing_runs = _run_directories()
         run_config = (
             f"agent-config-path={json.dumps(str(config_path.resolve()))} "
             f"resume-checkpoints=false num-server-rounds={rounds}"
         )
-        subprocess.run(
-            [
-                make_command,
-                "run-complete",
-                f"RUN_CONFIG={run_config}",
-            ],
-            cwd=ROOT,
-            check=True,
-        )
+        for attempt in range(2):
+            existing_runs = _run_directories()
+            trial_cache["pending"] = {
+                "config": config,
+                "rounds": rounds,
+                "existing_runs": sorted(path.name for path in existing_runs),
+            }
+            _save_trial_cache(trial_cache_path, trial_cache)
+            try:
+                subprocess.run(
+                    [
+                        make_command,
+                        "run-complete",
+                        f"RUN_CONFIG={run_config}",
+                    ],
+                    cwd=ROOT,
+                    check=True,
+                )
+            except subprocess.CalledProcessError:
+                new_runs = _run_directories() - existing_runs
+                complete_runs = []
+                removed_incomplete_run = False
+                for result_dir in new_runs:
+                    try:
+                        score = _mean_reward(result_dir, rounds)
+                    except (RuntimeError, ValueError, KeyError):
+                        shutil.rmtree(result_dir)
+                        removed_incomplete_run = True
+                    else:
+                        complete_runs.append((result_dir, score))
+                if len(complete_runs) == 1:
+                    result_dir, score = complete_runs[0]
+                    trial_cache["completed"][config_key] = {
+                        "mean_reward": score,
+                        "result_dir": str(result_dir.relative_to(ROOT)),
+                    }
+                trial_cache["pending"] = None
+                _save_trial_cache(trial_cache_path, trial_cache)
+                if removed_incomplete_run and not complete_runs and attempt == 0:
+                    continue
+                raise
 
-        new_runs = sorted(_run_directories() - existing_runs)
-        if len(new_runs) != 1:
+            new_runs = sorted(_run_directories() - existing_runs)
+            if len(new_runs) == 1:
+                try:
+                    score = _mean_reward(new_runs[0], rounds)
+                except (RuntimeError, ValueError, KeyError):
+                    shutil.rmtree(new_runs[0])
+                    if attempt == 1:
+                        trial_cache["pending"] = None
+                        _save_trial_cache(trial_cache_path, trial_cache)
+                        raise
+                    continue
+                result_dir = new_runs[0]
+                trial_cache["completed"][config_key] = {
+                    "mean_reward": score,
+                    "result_dir": str(result_dir.relative_to(ROOT)),
+                }
+                trial_cache["pending"] = None
+                _save_trial_cache(trial_cache_path, trial_cache)
+                score_cache[config_key] = (score, result_dir)
+                return score, result_dir
+
+            trial_cache["pending"] = None
+            _save_trial_cache(trial_cache_path, trial_cache)
             raise RuntimeError(
                 f"Esperava um diretório de resultados novo; encontrei {len(new_runs)}."
             )
 
-        score = _mean_reward(new_runs[0])
-        score_cache[config_key] = (score, new_runs[0])
-        return score, new_runs[0]
+        raise RuntimeError("Não foi possível concluir o trial após uma repetição.")
 
     best_values: dict[str, object] = {}
     for parameter, values in search_space.items():
@@ -192,6 +410,7 @@ def main() -> None:
             trial_config = {**base_config, parameter: value}
             config_path = config_dir / f"{parameter}_{index}.yaml"
             score, result_dir = run_trial(trial_config, config_path)
+            completed_configurations += 1
             candidate_scores.append((value, score))
             candidate_rows.append(
                 {
@@ -203,6 +422,7 @@ def main() -> None:
             )
             _write_summary(summary_path, candidate_rows)
             print(
+                f"[{completed_configurations}/{total_configurations}] "
                 f"{parameter}={value!r}: recompensa média={score:.6f}"
             )
 
@@ -213,6 +433,7 @@ def main() -> None:
         combined_config,
         combined_config_path,
     )
+    completed_configurations += 1
     candidate_rows.append(
         {
             "parameter": "combined_validation",
@@ -220,6 +441,10 @@ def main() -> None:
             "mean_reward": f"{combined_score:.8f}",
             "result_dir": str(combined_result_dir.relative_to(ROOT)),
         }
+    )
+    print(
+        f"[{completed_configurations}/{total_configurations}] "
+        f"Validação combinada: recompensa média={combined_score:.6f}"
     )
 
     best_config_key = max(score_cache, key=lambda key: score_cache[key][0])
